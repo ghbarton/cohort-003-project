@@ -45,6 +45,7 @@ async function seed() {
 
   // Drop and recreate tables for a clean seed
   sqlite.exec(`
+    DROP TABLE IF EXISTS reviews;
     DROP TABLE IF EXISTS video_watch_events;
     DROP TABLE IF EXISTS quiz_answers;
     DROP TABLE IF EXISTS quiz_attempts;
@@ -1402,6 +1403,21 @@ You've completed the Building REST APIs course. You now have the skills to build
     .run();
 
   console.log("Created 7 enrollments.");
+
+  // ─── Reviews ───
+  db.insert(schema.reviews)
+    .values([
+      { userId: students[0].id, courseId: course1.id, rating: 5 },
+      { userId: students[0].id, courseId: course2.id, rating: 4 },
+      { userId: students[1].id, courseId: course1.id, rating: 4 },
+      { userId: students[2].id, courseId: course1.id, rating: 5 },
+      { userId: students[2].id, courseId: course2.id, rating: 3 },
+      { userId: students[3].id, courseId: course2.id, rating: 4 },
+      { userId: students[4].id, courseId: course1.id, rating: 4 },
+    ])
+    .run();
+
+  console.log("Created 7 reviews.");
 
   // ─── Lesson Progress ───
 
