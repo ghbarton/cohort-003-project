@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useFetcher, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import type { Route } from "./+types/courses.$slug";
 import {
@@ -42,6 +42,13 @@ import { formatDuration, formatPrice } from "~/lib/utils";
 import { renderMarkdown } from "~/lib/markdown.server";
 import { resolveCountry } from "~/lib/country.server";
 import { calculatePppPrice, getCountryTierInfo } from "~/lib/ppp";
+import {
+  getCourseRatingSummary,
+  findUserReview,
+  upsertReview,
+} from "~/services/reviewService";
+import { StarRating } from "~/components/star-rating";
+import { Star } from "lucide-react";
 
 export function meta({ data: loaderData }: Route.MetaArgs) {
   const title = loaderData?.course?.title ?? "Course";
@@ -102,6 +109,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     : courseWithDetails.price;
   const tierInfo = getCountryTierInfo(country);
 
+  const ratingSummary = getCourseRatingSummary(course.id);
+  const userReview =
+    currentUserId && enrolled
+      ? findUserReview(currentUserId, course.id)
+      : null;
+
   return {
     course: courseWithDetails,
     salesCopyHtml,
@@ -113,10 +126,37 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     currentUserId,
     pppPrice,
     tierInfo,
+    ratingSummary,
+    userRating: userReview?.rating ?? null,
   };
 }
 
-// No action — enrollment is handled via the purchase confirmation page
+export async function action({ params, request }: Route.ActionArgs) {
+  const currentUserId = await getCurrentUserId(request);
+  if (!currentUserId) {
+    throw data("You must be logged in to rate a course", { status: 401 });
+  }
+
+  const course = getCourseBySlug(params.slug);
+  if (!course) {
+    throw data("Course not found", { status: 404 });
+  }
+
+  const enrolled = isUserEnrolled(currentUserId, course.id);
+  if (!enrolled) {
+    throw data("You must be enrolled to rate this course", { status: 403 });
+  }
+
+  const formData = await request.formData();
+  const rating = Number(formData.get("rating"));
+
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw data("Rating must be between 1 and 5", { status: 400 });
+  }
+
+  upsertReview(currentUserId, course.id, rating);
+  return { success: true };
+}
 
 export function HydrateFallback() {
   return (
@@ -181,9 +221,24 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
     currentUserId,
     pppPrice,
     tierInfo,
+    ratingSummary,
+    userRating,
   } = loaderData;
   const isInstructor = currentUserId === course.instructorId;
   const [searchParams, setSearchParams] = useSearchParams();
+  const ratingFetcher = useFetcher();
+
+  const optimisticRating =
+    ratingFetcher.formData
+      ? Number(ratingFetcher.formData.get("rating"))
+      : userRating;
+
+  function handleRate(rating: number) {
+    ratingFetcher.submit(
+      { rating: String(rating) },
+      { method: "post" }
+    );
+  }
 
   useEffect(() => {
     if (searchParams.get("already_enrolled") === "1") {
@@ -320,6 +375,14 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
               {formatDuration(totalDuration, true, false, false)} total
             </span>
           )}
+          {ratingSummary.averageRating !== null && (
+            <span className="flex items-center gap-1.5">
+              <StarRating rating={ratingSummary.averageRating} size="sm" />
+              <span>
+                {ratingSummary.averageRating} ({ratingSummary.reviewCount})
+              </span>
+            </span>
+          )}
         </div>
       </div>
 
@@ -413,6 +476,20 @@ export default function CourseDetail({ loaderData }: Route.ComponentProps) {
                       Buy More Seats
                     </Button>
                   </Link>
+                  <div className="border-t pt-4">
+                    <p className="mb-2 text-sm font-medium">Rate this course</p>
+                    <StarRating
+                      rating={optimisticRating ?? 0}
+                      interactive
+                      onRate={handleRate}
+                      size="md"
+                    />
+                    {optimisticRating && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Your rating: {optimisticRating}/5
+                      </p>
+                    )}
+                  </div>
                 </>
               ) : (
                 enrollButton
